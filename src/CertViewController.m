@@ -175,6 +175,57 @@ static UIView *MakeCertPill(UILabel * __strong *outLabel) {
 
 #pragma mark - 详情页
 
+// 详情行：标题在上、值在下整行宽多行换行。系统 Value1 的右侧 detail 多行时
+// 行高不自适应，长 ID/多值会溢出与 section header、相邻行重叠（4.9.38 修）
+@interface CertDetailCell : UITableViewCell
+@property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, strong) UILabel *valueLabel;
+- (void)setValueText:(NSString *)text;
+@end
+
+@implementation CertDetailCell {
+    NSLayoutConstraint *_valueBottom;
+    NSLayoutConstraint *_titleBottom;
+}
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+    self = [super initWithStyle:UITableViewCellStyleDefault reuseIdentifier:reuseIdentifier];
+    if (!self) return nil;
+    UIView *cv = self.contentView;
+    _titleLabel = [[UILabel alloc] init];
+    _titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    _titleLabel.font = [UIFont systemFontOfSize:17];
+    _titleLabel.numberOfLines = 0;
+    _titleLabel.lineBreakMode = NSLineBreakByWordWrapping;
+    [cv addSubview:_titleLabel];
+    _valueLabel = [[UILabel alloc] init];
+    _valueLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    _valueLabel.font = [UIFont systemFontOfSize:15];
+    _valueLabel.textColor = [UIColor secondaryLabelColor];
+    _valueLabel.numberOfLines = 0;
+    _valueLabel.lineBreakMode = NSLineBreakByCharWrapping; // 长 ID 无空格也要断行不截断
+    [cv addSubview:_valueLabel];
+    [NSLayoutConstraint activateConstraints:@[
+        [_titleLabel.leadingAnchor constraintEqualToAnchor:cv.leadingAnchor constant:16],
+        [_titleLabel.trailingAnchor constraintEqualToAnchor:cv.trailingAnchor constant:-16],
+        [_titleLabel.topAnchor constraintEqualToAnchor:cv.topAnchor constant:10],
+        [_valueLabel.leadingAnchor constraintEqualToAnchor:_titleLabel.leadingAnchor],
+        [_valueLabel.trailingAnchor constraintEqualToAnchor:_titleLabel.trailingAnchor],
+        [_valueLabel.topAnchor constraintEqualToAnchor:_titleLabel.bottomAnchor constant:3],
+    ]];
+    _valueBottom = [_valueLabel.bottomAnchor constraintEqualToAnchor:cv.bottomAnchor constant:-10];
+    _titleBottom = [_titleLabel.bottomAnchor constraintEqualToAnchor:cv.bottomAnchor constant:-12];
+    _valueBottom.active = YES;
+    return self;
+}
+- (void)setValueText:(NSString *)text {
+    BOOL empty = text.length == 0;
+    _valueLabel.text = text;
+    _valueLabel.hidden = empty;
+    _valueBottom.active = !empty;
+    _titleBottom.active = empty;
+}
+@end
+
 @interface CertDetailViewController : UITableViewController
 @property (nonatomic, copy) NSString *certId;
 @end
@@ -183,6 +234,12 @@ static UIView *MakeCertPill(UILabel * __strong *outLabel) {
     NSDictionary *_cert;
     NSArray<NSArray<NSDictionary *> *> *_sections;
     NSArray<NSString *> *_sectionTitles;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 58;
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -292,15 +349,12 @@ static UIView *MakeCertPill(UILabel * __strong *outLabel) {
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return _sections[section].count; }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"d"];
-    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:@"d"];
+    CertDetailCell *cell = [tableView dequeueReusableCellWithIdentifier:@"d"];
+    if (!cell) cell = [[CertDetailCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"d"];
     NSDictionary *row = _sections[indexPath.section][indexPath.row];
-    cell.textLabel.text = row[@"k"];
-    cell.detailTextLabel.text = row[@"v"];
-    cell.detailTextLabel.numberOfLines = [row[@"wrap"] boolValue] ? 0 : 1;
-    cell.detailTextLabel.adjustsFontSizeToFitWidth = [row[@"fit"] boolValue] && ![row[@"wrap"] boolValue];
-    cell.detailTextLabel.minimumScaleFactor = 0.6;
-    cell.textLabel.textColor = [row[@"red"] boolValue] ? [UIColor systemRedColor] : [UIColor labelColor];
+    cell.titleLabel.text = row[@"k"];
+    [cell setValueText:row[@"v"] ?: @""];
+    cell.titleLabel.textColor = [row[@"red"] boolValue] ? [UIColor systemRedColor] : [UIColor labelColor];
     cell.accessoryType = row[@"act"] ? UITableViewCellAccessoryDisclosureIndicator : UITableViewCellAccessoryNone;
     cell.selectionStyle = row[@"act"] ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
     return cell;

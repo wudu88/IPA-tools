@@ -2,7 +2,7 @@
 
 在 iPhone / iPad 上直接运行的 IPA 修改、签名与安装工具，原创分享安装：扫码即可把签名好的应用分发到其他设备安装（Objective-C / Objective-C++，iOS 原生组件 UI，中英双语）。无需电脑：导入 IPA 后可在手机上改参数、注入插件、用自己的证书签名，并本机一键直装或扫码分发给其他设备。
 
-当前版本：4.9.37（build 185），Bundle ID `com.du.ipatools`，最低 iOS 15.0。
+当前版本：4.9.38（build 186），Bundle ID `com.du.ipatools`，最低 iOS 15.0。
 
 ## 功能
 
