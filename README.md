@@ -2,7 +2,7 @@
 
 在 iPhone / iPad 上直接运行的 IPA 修改、签名与安装工具，原创分享安装：扫码即可把签名好的应用分发到其他设备安装（Objective-C / Objective-C++，iOS 原生组件 UI，中英双语）。无需电脑：导入 IPA 后可在手机上改参数、注入插件、用自己的证书签名，并本机一键直装或扫码分发给其他设备。
 
-当前版本：4.9.36（build 184），Bundle ID `com.du.ipatools`，最低 iOS 15.0。
+当前版本：4.9.37（build 185），Bundle ID `com.du.ipatools`，最低 iOS 15.0。
 
 ## 功能
 
@@ -44,20 +44,25 @@ SDKROOT=$(xcrun --sdk iphoneos --show-sdk-path) ./build.sh
 
 ## 配置（可选：域名直达免信任分发）
 
-默认不配置也能完整使用：本机/局域网安装走应用内本地 CA + 信任流程。
+默认不配置也能完整使用：未配置时本机/局域网/热点安装走应用内本地 CA + 信任流程（接收方需装 CA 描述文件并开启完全信任）。
 
-如需「对方扫码直接点安装、不用装信任描述文件」的域名直达方式，需要你自己的域名与证书：
+如需「对方扫码直接点安装、不用装信任描述文件」的域名直达方式，需要你自己的域名与证书，全部在应用内配置，不用改源码、不用重新编译：
 
 1. 准备一个 DNS 托管在 DNSPod 的域名；
-2. 为该域名申请通配符证书，把证书链与私钥保存为 `Resources/install_fullchain.pem` 与 `Resources/install_key.pem`（已被 `.gitignore` 忽略，不要提交）；
-3. 新建 `src/ShareConfig.local.h`，只写 `kShareDomain` 与 `kShareLocalHost` 两行真实值（格式见 `src/ShareConfig.h` 注释；该文件已被忽略，构建时自动优先使用）；
-4. DNSPod 令牌不要写进源码：首次分发时在应用内输入，令牌只存本机钥匙串。
+2. 为该域名申请通配符证书（覆盖 `*.你的域名`，如 Let's Encrypt 免费证书），准备好证书链 PEM 与私钥 PEM 两个文件；
+3. 在 DNSPod 控制台创建 API 令牌（ID + Token）；
+4. 打开应用，点修改页导航栏的齿轮按钮进入「域名直达配置」页，填写分发域名、本机子域名（默认 `i.<域名>`）、DNSPod 令牌，并导入证书链与私钥文件，保存启用。分享导入 `.pem/.crt/.cer/.key` 文件也会自动路由到该配置页预填。
+
+保存时会校验：证书 SAN 覆盖通配域名与本机子域名、私钥与证书匹配、证书链完整、未过期，不合格会明确报错且不启用。私钥与令牌只存本机钥匙串，日志不会打印其内容。配置页显示证书到期日，30 天内到期会提醒，过期后自动回退本地 CA 流程、不中断分发；也可在配置页清除/更换配置。
+
+自己编译的开发者也可以用编译时配置作为回退：把证书链与私钥保存为 `Resources/install_fullchain.pem` 与 `Resources/install_key.pem`，新建 `src/ShareConfig.local.h` 写 `kShareDomain` 与 `kShareLocalHost`（均已被 `.gitignore` 忽略，不要提交）。应用内用户配置优先于编译时配置。
 
 ## 目录结构
 
 ```
 src/          应用源码（Objective-C / C / Objective-C++）
-  ShareConfig.h   域名直达配置占位（默认留空）
+  ShareConfig.h   域名直达编译时配置占位（默认留空；应用内配置优先）
+  ShareDomainConfig.*  域名直达配置存储与证书校验
 vendor/
   zsign/      zsign 签名核心（第三方，见 THIRD_PARTY_NOTICES.md）
   openssl/    OpenSSL 头文件与预编译静态库（第三方）

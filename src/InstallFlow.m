@@ -1,7 +1,8 @@
 #import "InstallFlow.h"
 #import "InstallServer.h"
 #import "SignedStore.h"
-#import "ShareConfig.h"
+#import "ShareDomainConfig.h"
+#import "ShareDomainConfigViewController.h"
 #import "LogStore.h"
 #import "CertStore.h"
 #import "CertPickViewController.h"
@@ -379,33 +380,8 @@ static void ShowAlert(UIViewController *host, NSString *title, NSString *message
 // 停止分发时删除这条记录。令牌只存钥匙串，请求走 HTTPS POST，令牌不进 URL。
 static NSString * const kDNSPodService = @"com.du.ipatools.dnspod";
 
-static NSString *DNSPodSavedToken(void) {
-    NSDictionary *query = @{
-        (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
-        (__bridge id)kSecAttrService: kDNSPodService,
-        (__bridge id)kSecAttrAccount: @"token",
-        (__bridge id)kSecReturnData: @YES,
-        (__bridge id)kSecMatchLimit: (__bridge id)kSecMatchLimitOne,
-    };
-    CFTypeRef result = NULL;
-    if (SecItemCopyMatching((__bridge CFDictionaryRef)query, &result) != errSecSuccess || !result) return nil;
-    NSData *data = (__bridge_transfer NSData *)result;
-    return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-}
-
-static void DNSPodSaveToken(NSString *token) {
-    NSDictionary *query = @{
-        (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
-        (__bridge id)kSecAttrService: kDNSPodService,
-        (__bridge id)kSecAttrAccount: @"token",
-    };
-    SecItemDelete((__bridge CFDictionaryRef)query);
-    if (!token.length) return;
-    NSMutableDictionary *item = [query mutableCopy];
-    item[(__bridge id)kSecValueData] = [token dataUsingEncoding:NSUTF8StringEncoding];
-    item[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
-    SecItemAdd((__bridge CFDictionaryRef)item, NULL);
-}
+static NSString *DNSPodSavedToken(void) { return [[ShareDomainConfig shared] savedToken]; }
+static void DNSPodSaveToken(NSString *token) { [[ShareDomainConfig shared] saveToken:token]; }
 
 // 令牌只来自应用内输入并存于本机钥匙串；开源版不内置任何令牌。
 static NSString *DNSPodEffectiveToken(void) {
@@ -455,7 +431,7 @@ static BOOL DNSPodOK(NSDictionary *resp) {
 }
 
 static void DNSPodCreateShareRecord(NSString *sub, NSString *ip, void (^done)(NSString *recordId)) {
-    DNSPodPost(@"Record.Create", @{@"domain": kShareDomain, @"sub_domain": sub, @"record_type": @"A",
+    DNSPodPost(@"Record.Create", @{@"domain": [ShareDomainConfig shared].domain, @"sub_domain": sub, @"record_type": @"A",
                                    @"record_line": @"默认", @"value": ip, @"ttl": @"600", @"remark": @"IPA工具分发"},
     ^(NSDictionary *resp) {
         NSString *rid = nil;
@@ -469,7 +445,7 @@ static void DNSPodCreateShareRecord(NSString *sub, NSString *ip, void (^done)(NS
 
 static void DNSPodRemoveShareRecord(NSString *recordId) {
     if (!recordId.length) return;
-    DNSPodPost(@"Record.Remove", @{@"domain": kShareDomain, @"record_id": recordId}, ^(NSDictionary *resp) {});
+    DNSPodPost(@"Record.Remove", @{@"domain": [ShareDomainConfig shared].domain, @"record_id": recordId}, ^(NSDictionary *resp) {});
 }
 
 static NSString *DNSPodStr(id v) { return [v isKindOfClass:[NSString class]] ? v : nil; }
@@ -498,7 +474,7 @@ static void DNSPodCleanupStaleShareRecords(void) {
     static BOOL done = NO;
     if (done) return;
     done = YES;
-    DNSPodPost(@"Record.List", @{@"domain": kShareDomain, @"length": @"100"}, ^(NSDictionary *resp) {
+    DNSPodPost(@"Record.List", @{@"domain": [ShareDomainConfig shared].domain, @"length": @"100"}, ^(NSDictionary *resp) {
         NSArray *records = [resp[@"records"] isKindOfClass:[NSArray class]] ? resp[@"records"] : nil;
         if (!records) return;
         NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
@@ -517,7 +493,7 @@ static void DNSPodCleanupStaleShareRecords(void) {
             NSDate *ts = upd ? [fmt dateFromString:upd] : nil;
             if (!ts || [ts compare:cutoff] != NSOrderedAscending) continue;
             NSString *rid = DNSPodStr(rec[@"id"]);
-            if (rid.length) DNSPodPost(@"Record.Remove", @{@"domain": kShareDomain, @"record_id": rid}, ^(NSDictionary *x) {});
+            if (rid.length) DNSPodPost(@"Record.Remove", @{@"domain": [ShareDomainConfig shared].domain, @"record_id": rid}, ^(NSDictionary *x) {});
         }
     });
 }
@@ -647,7 +623,7 @@ static NSString *DNSPodRandomSub(void) {
     [self.view addSubview:self.stopButton];
 
     // 模式选择：有公网证书 + 有生效令牌（内置或手输）→ 域名直达；没令牌 → 先引导存令牌；否则旧方式
-    if ([[InstallServer shared] publicCertActive] && kShareDomain.length) {
+    if ([[InstallServer shared] publicCertActive]) {
         if (DNSPodEffectiveToken().length) [self beginDomainShare];
         else [self showTokenSetup];
     } else {
@@ -685,13 +661,31 @@ static NSString *DNSPodRandomSub(void) {
     [self.view setNeedsLayout];
 }
 
+- (void)showConfigGuide {
+    self.domainActive = NO;
+    self.qrView.hidden = YES;
+    self.urlLabel.hidden = YES;
+    self.ipLabel.hidden = YES;
+    self.headLabel.text = CL(@"分发可以更简单", @"Sharing can be simpler");
+    ShareDomainConfig *cfg = [ShareDomainConfig shared];
+    self.stepsLabel.text = [NSString stringWithFormat:CL(@"%@\n配置你自己的域名、通配证书和 DNSPod 令牌后，对方扫码即可直接安装，不用装信任描述文件。也可以先用旧方式分发。",
+        @"%@\nConfigure your own domain, wildcard certificate and DNSPod token for scan-and-install sharing without a trust profile. Or use the old method for now."),
+        cfg.statusText];
+    [self.btnPrimary setTitle:CL(@"配置域名直达", @"Configure Domain Sharing") forState:UIControlStateNormal];
+    [self.btnSecondary setTitle:CL(@"先用旧方式分发", @"Use the old sharing method") forState:UIControlStateNormal];
+    self.btnPrimary.hidden = NO;
+    self.btnSecondary.hidden = NO;
+    [self.view setNeedsLayout];
+}
+
 - (void)showTokenSetup {
     self.qrView.hidden = YES;
     self.urlLabel.hidden = YES;
     self.ipLabel.hidden = YES;
     self.headLabel.text = CL(@"分发可以更简单", @"Sharing can be simpler");
-    self.stepsLabel.text = CL(@"输入一次你的 DNSPod 令牌（为你的分发域名创建的 ID 和 Token），分发时 app 会自动给一个随机子域名登记到本机地址：对方设备扫码就能直接点安装，不用再装信任描述文件。\n令牌只存在本机钥匙串里，只用来修改该域名的解析。",
-                              @"Enter your DNSPod token once (the ID and Token you created for your sharing domain). When sharing, the app registers a random subdomain pointing at this device: the other device just scans and taps Install — no trust profile needed.\nThe token stays in this device's Keychain and is only used to edit that domain's DNS.");
+    self.stepsLabel.text = [NSString stringWithFormat:CL(@"输入一次你的 DNSPod 令牌（为 %@ 创建的 ID 和 Token），分发时 app 会自动给一个随机子域名登记到本机地址：对方设备扫码就能直接点安装，不用再装信任描述文件。\n令牌只存在本机钥匙串里，只用来修改该域名的解析。",
+                              @"Enter your DNSPod token once (the ID and Token created for %@). When sharing, the app registers a random subdomain pointing at this device: the other device just scans and taps Install — no trust profile needed.\nThe token stays in this device's Keychain and is only used to edit that domain's DNS."),
+                              [ShareDomainConfig shared].domain];
     [self.btnPrimary setTitle:CL(@"输入 DNSPod 令牌", @"Enter DNSPod Token") forState:UIControlStateNormal];
     [self.btnSecondary setTitle:CL(@"先用旧方式分发", @"Use the old sharing method") forState:UIControlStateNormal];
     self.btnPrimary.hidden = NO;
@@ -699,7 +693,11 @@ static NSString *DNSPodRandomSub(void) {
     [self.view setNeedsLayout];
 }
 
-- (void)onPrimary { if (self.domainActive) [self refreshShare]; else [self promptForToken]; }
+- (void)onPrimary {
+    if (self.domainActive) [self refreshShare];
+    else if ([[InstallServer shared] publicCertActive]) [self promptForToken];
+    else [ShareDomainConfigViewController presentFrom:self importedPEMFiles:nil];
+}
 - (void)onSecondary { [self showLegacyShare]; }
 
 // 域名直达的展示态：二维码 + 二维码下的当前分发 IP + 三行说明，
@@ -715,8 +713,10 @@ static NSString *DNSPodRandomSub(void) {
     self.ipLabel.text = [NSString stringWithFormat:CL(@"当前分发 IP：%@", @"Sharing IP: %@"),
                          self.shareIP.length ? self.shareIP : CL(@"未获取到", @"unavailable")];
     [LogStore append:[NSString stringWithFormat:@"分发页显示 IP：%@", self.shareIP ?: @"无"]];
-    self.stepsLabel.text = CL(@"需要连接同一 WiFi 才能扫码安装。\n如无法安装，请开启本机热点让对方连接，再点「刷新二维码」。\n安装不会消耗本机流量；期间请不要关闭 app 或切换到后台。",
-                              @"Both devices must be on the same Wi-Fi to scan and install.\nIf it doesn't work, turn on this device's Personal Hotspot, have them join it, then tap Refresh QR Code.\nInstalling uses no cellular data. Keep this app open during installs — don't close it or switch away.");
+    NSString *expiryNote = [ShareDomainConfig shared].expiringSoon
+        ? CL(@"证书即将到期，请尽快续期并在配置里更换。\n", @"Certificate expiring soon — renew and replace it in settings.\n") : @"";
+    self.stepsLabel.text = [expiryNote stringByAppendingString:CL(@"需要连接同一 WiFi 才能扫码安装。\n如无法安装，请开启本机热点让对方连接，再点「刷新二维码」。\n安装不会消耗本机流量；期间请不要关闭 app 或切换到后台。",
+                              @"Both devices must be on the same Wi-Fi to scan and install.\nIf it doesn't work, turn on this device's Personal Hotspot, have them join it, then tap Refresh QR Code.\nInstalling uses no cellular data. Keep this app open during installs — don't close it or switch away.")];
     [self.btnPrimary setTitle:CL(@"刷新二维码", @"Refresh QR Code") forState:UIControlStateNormal];
     self.btnPrimary.hidden = NO;
     self.btnPrimary.enabled = YES;
@@ -730,7 +730,7 @@ static NSString *DNSPodRandomSub(void) {
     self.shareIP = ip; // 先记下选用的 IP，出码时直接显示，不等回调再赋值
     NSInteger gen = ++self.shareGen;
     NSString *sub = DNSPodRandomSub();
-    NSString *host = [NSString stringWithFormat:@"%@.%@", sub, kShareDomain];
+    NSString *host = [NSString stringWithFormat:@"%@.%@", sub, [ShareDomainConfig shared].domain];
     DNSPodCreateShareRecord(sub, ip, ^(NSString *recordId) {
         if (gen != self.shareGen) { // 已关闭/已再次刷新：删掉这条没人用的记录
             DNSPodRemoveShareRecord(recordId);

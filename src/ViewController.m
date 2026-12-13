@@ -5,6 +5,7 @@
 #import "PluginPickViewController.h"
 #import "CertPickViewController.h"
 #import "InstallFlow.h"
+#import "ShareDomainConfigViewController.h"
 #import "LogStore.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/message.h>
@@ -152,11 +153,17 @@ static BOOL gShareImportActive = NO;
     self.english = [[NSUserDefaults standardUserDefaults] boolForKey:@"useEnglish"];
     self.title = [self L:@"IPA工具" en:@"IPA Tools"];
     // 用系统导航栏（外屏时自动变右侧竖排悬浮栏，和其他页一致）：右上 + 号选 IPA
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+    UIBarButtonItem *plusBtn = [[UIBarButtonItem alloc]
         initWithImage:[UIImage systemImageNamed:@"plus"]
                 style:UIBarButtonItemStylePlain
                target:self
                action:@selector(onPick)];
+    UIBarButtonItem *shareCfgBtn = [[UIBarButtonItem alloc]
+        initWithImage:[UIImage systemImageNamed:@"gearshape"]
+                style:UIBarButtonItemStylePlain
+               target:self
+               action:@selector(onShareConfig)];
+    self.navigationItem.rightBarButtonItems = @[plusBtn, shareCfgBtn];
     // 导航栏不做任何外观定制，和证书/应用库/发现页完全一致（默认外观）；
     // 此前透明外观/置空背景图/关大标题都去不掉顶部背景带（4.7.2–4.8.0 真机验证）
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAlways;
@@ -1801,6 +1808,10 @@ static UIButtonConfiguration *GlassButtonConfiguration(BOOL prominent) {
 }
 
 - (void)dismissPresented { [self dismissViewControllerAnimated:YES completion:nil]; }
+
+- (void)onShareConfig {
+    [ShareDomainConfigViewController presentFrom:self importedPEMFiles:nil];
+}
 
 - (void)onPick {
     [self.view endEditing:YES];

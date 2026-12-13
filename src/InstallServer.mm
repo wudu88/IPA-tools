@@ -2,6 +2,7 @@
 #import "InstallServer.h"
 #import "SignedStore.h"
 #import "LogStore.h"
+#import "ShareDomainConfig.h"
 #import "ShareConfig.h"
 #import <openssl/evp.h>
 #import <openssl/x509.h>
@@ -163,23 +164,16 @@ static int SniSelectCert(SSL *ssl, int *ad, void *arg) {
 - (SSL_CTX *)ctxForServerName:(const char *)name {
     if (!_sslCtxPub || !name) return nil;
     NSString *host = [NSString stringWithUTF8String:name];
-    if (!kShareDomain.length) return nil;
-    return [host hasSuffix:[@"." stringByAppendingString:kShareDomain]] ? _sslCtxPub : nil;
+    NSString *dom=[ShareDomainConfig shared].domain;
+    return (dom.length && [host hasSuffix:[@"." stringByAppendingString:dom]]) ? _sslCtxPub : nil;
 }
 
-// 内置公网证书（*.example.com（自备通配符证书），Let's Encrypt）：i.example.com 的解析指向 127.0.0.1，
-// 系统原生信任公网 CA，本机安装零设置。证书+私钥打包在 app 资源里，拼成一个 PEM 供 OpenSSL 加载
+// 公网证书（用户自填优先，其次打包证书）：拼成一个 PEM 供 OpenSSL 加载。
+// 配置无效/过期时 effectiveCertPEM 返回 nil，自动回退本地 CA。
 - (NSString *)prepareBundledCert {
-    NSString *chainPath = [[NSBundle mainBundle] pathForResource:@"install_fullchain" ofType:@"pem"];
-    NSString *keyPath = [[NSBundle mainBundle] pathForResource:@"install_key" ofType:@"pem"];
-    if (!chainPath || !keyPath) return nil;
-    NSString *chain = [NSString stringWithContentsOfFile:chainPath encoding:NSUTF8StringEncoding error:nil];
-    NSString *key = [NSString stringWithContentsOfFile:keyPath encoding:NSUTF8StringEncoding error:nil];
-    if (!chain.length || !key.length) return nil;
-    NSString *pem = [[[chain stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]
-                        stringByAppendingString:@"\n"]
-                       stringByAppendingString:[key stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]];
-    pem = [pem stringByAppendingString:@"\n"];
+    [[ShareDomainConfig shared] reload];
+    NSString *pem = [[ShareDomainConfig shared] effectiveCertPEM];
+    if (!pem.length) return nil;
     NSString *pemPath = [[InstallServer certWorkDir] stringByAppendingPathComponent:@"server_pub.pem"];
     return [pem writeToFile:pemPath atomically:YES encoding:NSUTF8StringEncoding error:nil] ? pemPath : nil;
 }

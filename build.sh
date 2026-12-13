@@ -29,7 +29,7 @@ TGT="-target arm64-apple-ios$DEPLOYMENT_TARGET -isysroot $SDK"
 ZSINC="-Ivendor/zsign/src -Ivendor/zsign/src/common -Ivendor/zsign/src/third-party -Ivendor/zsign/src/third-party/zlib -Ivendor/zsign/src/third-party/minizip -Ivendor/openssl/include"
 CXXSTD="-nostdinc++ -I$SDK/usr/include/c++/v1"
 
-for f in src/main.m src/AppDelegate.m src/SceneDelegate.m src/ViewController.m src/CertStore.m src/CertViewController.m src/SignedStore.m src/SignedViewController.m src/SignRunner.m src/PluginPickViewController.m src/CertPickViewController.m src/InstallFlow.m src/LogStore.m src/SourceStore.m src/DownloadManager.m src/SourcesViewController.m src/SourceDetailViewController.m src/SourceAppViewController.m; do
+for f in src/main.m src/AppDelegate.m src/SceneDelegate.m src/ViewController.m src/CertStore.m src/CertViewController.m src/SignedStore.m src/SignedViewController.m src/SignRunner.m src/PluginPickViewController.m src/CertPickViewController.m src/InstallFlow.m src/ShareDomainConfigViewController.m src/LogStore.m src/SourceStore.m src/DownloadManager.m src/SourcesViewController.m src/SourceDetailViewController.m src/SourceAppViewController.m; do
   "$CLANG" $TGT -fobjc-arc -O2 -D_DARWIN_C_SOURCE -Wno-error=implicit-function-declaration \
     -c "$f" -o "build/obj/$(basename "$f" .m).o"
 done
@@ -40,6 +40,8 @@ done
   -c src/zs_bridge.mm -o build/obj/zs_bridge.o
 "$CLANGXX" $TGT -fobjc-arc -O2 -std=c++11 $CXXSTD $ZSINC \
   -c src/InstallServer.mm -o build/obj/InstallServer.o
+"$CLANGXX" $TGT -fobjc-arc -O2 -std=c++11 $CXXSTD $ZSINC \
+  -c src/ShareDomainConfig.mm -o build/obj/ShareDomainConfig.o
 
 for f in vendor/zsign/src/*.cpp vendor/zsign/src/common/*.cpp; do
   "$CLANGXX" $TGT -O2 -std=c++11 -Wno-unused-result $CXXSTD $ZSINC -DZSIGN_VERSION=1.1.3 \

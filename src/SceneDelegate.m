@@ -1,4 +1,5 @@
 #import "SceneDelegate.h"
+#import "ShareDomainConfigViewController.h"
 #import "ViewController.h"
 #import "CertViewController.h"
 #import "SignedViewController.h"
@@ -267,6 +268,7 @@
         NSMutableArray<NSURL *> *ipas = [NSMutableArray array];
         NSMutableArray<NSURL *> *certs = [NSMutableArray array];
         NSMutableArray<NSURL *> *plugins = [NSMutableArray array];
+        NSMutableArray<NSURL *> *pems = [NSMutableArray array];
         BOOL copyFailed = NO;
         for (NSUInteger i = 0; i < urls.count; i++) {
             NSURL *url = urls[i];
@@ -279,12 +281,16 @@
             if ([url.path containsString:@"/Documents/Inbox/"])
                 [[NSFileManager defaultManager] removeItemAtURL:url error:nil];
             NSString *ext = copy.pathExtension.lowercaseString;
-            BOOL known = [ext isEqualToString:@"ipa"] || [ext isEqualToString:@"p12"] ||
+            BOOL known = [ext isEqualToString:@"pem"] || [ext isEqualToString:@"crt"] ||
+                [ext isEqualToString:@"cer"] || [ext isEqualToString:@"key"] ||
+                [ext isEqualToString:@"ipa"] || [ext isEqualToString:@"p12"] ||
                 [ext isEqualToString:@"pfx"] || [ext isEqualToString:@"mobileprovision"] ||
                 [ext isEqualToString:@"dylib"] || [ext isEqualToString:@"deb"] ||
                 [ext isEqualToString:@"zip"];
             if (known) {
-                if ([ext isEqualToString:@"ipa"]) [ipas addObject:copy];
+                if ([ext isEqualToString:@"pem"] || [ext isEqualToString:@"crt"] ||
+                    [ext isEqualToString:@"cer"] || [ext isEqualToString:@"key"]) [pems addObject:copy];
+                else if ([ext isEqualToString:@"ipa"]) [ipas addObject:copy];
                 else if ([ext isEqualToString:@"p12"] || [ext isEqualToString:@"pfx"] ||
                          [ext isEqualToString:@"mobileprovision"]) [certs addObject:copy];
                 else if ([ext isEqualToString:@"dylib"] || [ext isEqualToString:@"deb"])
@@ -296,6 +302,13 @@
                     else [plugins addObject:copy];
                 }
             } else {
+                // PEM 内容（证书链/私钥）→ 域名直达配置
+                NSData *head = [[NSFileHandle fileHandleForReadingAtPath:copy.path] readDataOfLength:65536];
+                NSString *headStr = head ? [[NSString alloc] initWithData:head encoding:NSUTF8StringEncoding] : nil;
+                if ([headStr containsString:@"BEGIN CERTIFICATE"] || [headStr containsString:@"PRIVATE KEY"]) {
+                    [pems addObject:copy];
+                    continue;
+                }
                 // 无后缀/未知后缀：按内容识别，补后缀再分流
                 NSString *sniffExt = nil;
                 int kind = [self sniffFileAtURL:copy ext:&sniffExt];
@@ -309,17 +322,18 @@
             }
         }
         dispatch_async(dispatch_get_main_queue(), ^{
-            [self routeSharedIPAs:ipas certs:certs plugins:plugins copyFailed:copyFailed];
+            [self routeSharedIPAs:ipas certs:certs plugins:plugins pems:pems copyFailed:copyFailed];
         });
     });
 }
 
 // 分享文件复制/分类完成（主线程）：分流到对应页面；认不出/复制失败明确提示
 - (void)routeSharedIPAs:(NSArray<NSURL *> *)ipas certs:(NSArray<NSURL *> *)certs
-                plugins:(NSArray<NSURL *> *)plugins copyFailed:(BOOL)copyFailed {
+                plugins:(NSArray<NSURL *> *)plugins pems:(NSArray<NSURL *> *)pems
+             copyFailed:(BOOL)copyFailed {
     BOOL sawFile = YES;
     UITabBarController *tab = (UITabBarController *)self.window.rootViewController;
-    if (!ipas.count && !certs.count && !plugins.count) {
+    if (!ipas.count && !certs.count && !plugins.count && !pems.count) {
         // 声明了 public.data 后分享页对通用文件也会列出本 app；
         // 认不出的文件明确提示，不要静默无反应
         if (sawFile) {
@@ -348,6 +362,10 @@
     void (^route)(void) = ^{
         // 一次只处理一类（分享页通常单文件）：证书 > 插件 > IPA，
         // 避免多类同时弹框互相打架；同类多个文件一起导入
+        if (pems.count) {
+            [ShareDomainConfigViewController presentFrom:tab importedPEMFiles:pems];
+            return;
+        }
         if (certs.count) {
             UINavigationController *nav = tab.viewControllers[2]; // 证书
             CertViewController *cert = (CertViewController *)nav.viewControllers.firstObject;
