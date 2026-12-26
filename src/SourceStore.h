@@ -25,6 +25,9 @@ NS_ASSUME_NONNULL_BEGIN
 // 把索引条目按包名分组：[{bid, name, icon, sub, latestTs, versions:[条目按时间倒序]}]，组按 latestTs 倒序
 + (NSArray<NSDictionary *> *)groupedAppsForEntries:(NSArray<NSDictionary *> *)entries;
 
+// 某源分组（内存缓存，同步/删除时失效）：二次打开详情秒显
++ (NSArray<NSDictionary *> *)groupedAppsForSource:(NSString *)sourceId;
+
 @end
 
 // 远程图标加载（内存缓存 + 占位回调），列表里共用

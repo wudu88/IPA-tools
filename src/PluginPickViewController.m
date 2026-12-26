@@ -1,5 +1,6 @@
 #import "PluginPickViewController.h"
 #import <compression.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include "zip.h"
 
 static BOOL UseEn(void) { return [[NSUserDefaults standardUserDefaults] boolForKey:@"useEnglish"]; }
@@ -217,9 +218,18 @@ static NSMutableDictionary<NSString *, NSString *> *gUpdatedMarks;
 }
 
 - (void)onImport {
+    // 4.9.45：旧 UTI 过滤在 iOS 27 上可能让插件文件全灰；改现代 API，
+    // 扩展名类型 + zip + public.data 兜底，选错由导入结果弹窗明说。
+    NSMutableArray<UTType *> *types = [NSMutableArray array];
+    for (NSString *ext in @[@"dylib", @"deb"]) {
+        UTType *ty = [UTType typeWithFilenameExtension:ext];
+        if (ty) [types addObject:ty];
+    }
+    UTType *zipType = [UTType typeWithIdentifier:@"public.zip-archive"];
+    if (zipType) [types addObject:zipType];
+    [types addObject:UTTypeData];
     UIDocumentPickerViewController *picker =
-        [[UIDocumentPickerViewController alloc] initWithDocumentTypes:@[@"com.du.ipatools.dylib", @"com.apple.mach-o-dylib", @"public.zip-archive", @"com.du.ipatools.deb"]
-                                                               inMode:UIDocumentPickerModeImport];
+        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES];
     picker.delegate = self;
     picker.allowsMultipleSelection = YES;
     picker.modalPresentationStyle = UIModalPresentationFullScreen;

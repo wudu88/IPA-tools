@@ -58,6 +58,7 @@ static UIButtonConfiguration *GlassButtonConfiguration(BOOL prominent);
 @property (nonatomic, strong) UILabel *nameLabel;
 @property (nonatomic, strong) UILabel *verLabel;
 @property (nonatomic, strong) UILabel *bidLabel;
+@property (nonatomic, strong) UILabel *certBidLabel;
 @property (nonatomic, strong) UITextField *minosField;
 @property (nonatomic, strong) UITextField *nameField;
 @property (nonatomic, strong) UITextField *verField;
@@ -66,6 +67,7 @@ static UIButtonConfiguration *GlassButtonConfiguration(BOOL prominent);
 @property (nonatomic, strong) UISwitch *swName;
 @property (nonatomic, strong) UISwitch *swVer;
 @property (nonatomic, strong) UISwitch *swBid;
+@property (nonatomic, strong) UISwitch *swCertBid; // 使用证书 Bundle ID：跟随当前选中证书
 @property (nonatomic, strong) UILabel *appearLabel;
 @property (nonatomic, strong) UISegmentedControl *appearSeg;
 @property (nonatomic, strong) UISwitch *swAppear;
@@ -214,7 +216,7 @@ static BOOL gShareImportActive = NO;
         else self.certCard = card;
     }
     NSMutableArray *seps = [NSMutableArray array];
-    for (int i = 0; i < 12; i++) {
+    for (int i = 0; i < 13; i++) {
         UIView *sep = [[UIView alloc] initWithFrame:CGRectZero];
         sep.backgroundColor = [UIColor separatorColor];
         [self.pageScroll addSubview:sep];
@@ -298,10 +300,11 @@ static BOOL gShareImportActive = NO;
     self.nameLabel = [self makeRowLabel:[self L:@"显示名称" en:@"Display Name"]];
     self.verLabel = [self makeRowLabel:[self L:@"版本号" en:@"Version"]];
     self.bidLabel = [self makeRowLabel:@"Bundle ID"];
+    self.certBidLabel = [self makeRowLabel:[self L:@"使用证书 Bundle ID" en:@"Use Certificate Bundle ID"]];
     self.appearLabel = [self makeRowLabel:[self L:@"应用外观" en:@"Appearance"]];
     for (UILabel *l in @[self.sdkLabel, self.ipadLabel, self.shareLabel, self.accessLabel, self.hzLabel,
                          self.gameLabel, self.watchLabel, self.schemeLabel, self.minosLabel, self.nameLabel,
-                         self.verLabel, self.bidLabel, self.appearLabel]) {
+                         self.verLabel, self.bidLabel, self.certBidLabel, self.appearLabel]) {
         [self.pageScroll addSubview:l];
     }
 
@@ -345,6 +348,7 @@ static BOOL gShareImportActive = NO;
     self.swName = [self makeSwitch:21];
     self.swVer = [self makeSwitch:22];
     self.swBid = [self makeSwitch:23];
+    self.swCertBid = [self makeSwitch:25];
     self.swAppear = [self makeSwitch:24];
     [self.swSDK setOn:YES animated:NO];
     [self.swIpad setOn:YES animated:NO];
@@ -508,6 +512,44 @@ static BOOL gShareImportActive = NO;
     }
 }
 
+
+// 当前选中证书的 Bundle ID：描述文件 App ID 去掉团队 ID 前缀（和证书详情同一口径）。
+// 多选证书时以第一张为准（修改页只有一个 Bundle ID 输入框）；通配（*）或读不到返回 nil。
+- (NSString *)currentCertBundleId {
+    NSArray *ids = [CertPickViewController selectedCertIds];
+    if (ids.count == 0) return nil;
+    NSDictionary *cert = [CertStore certWithId:ids.firstObject];
+    NSString *appId = cert[@"profAppId"] ?: @"";
+    NSRange dot = [appId rangeOfString:@"."];
+    NSString *bid = (dot.location != NSNotFound) ? [appId substringFromIndex:dot.location + 1] : appId;
+    if (bid.length == 0 || [bid containsString:@"*"]) return nil;
+    return bid;
+}
+
+// 「使用证书 Bundle ID」开着时跟随当前选中证书同步输入框；
+// 证书被换成通配/取消选择后选项不可用，自动关掉并恢复原包 ID（不留假状态）
+- (void)syncCertBundleId {
+    if (!self.swCertBid) return;
+    NSString *bid = [self currentCertBundleId];
+    BOOL usable = bid.length > 0;
+    self.swCertBid.enabled = usable && !self.busy;
+    self.certBidLabel.alpha = usable ? 1.0 : 0.4;
+    if (!self.swCertBid.on) return;
+    if (!usable) {
+        [self.swCertBid setOn:NO animated:YES];
+        self.bidField.text = self.infoBID ?: @"";
+        [self.swBid setOn:NO animated:YES];
+        [self log:[self L:@"当前证书是通配或未选择证书，「使用证书 Bundle ID」已关闭，Bundle ID 恢复原包值。"
+                       en:@"Current certificate is wildcard or none selected; Use Certificate Bundle ID turned off and the original Bundle ID restored."]];
+        return;
+    }
+    if (![[self trimmed:self.bidField] isEqualToString:bid]) {
+        self.bidField.text = bid;
+        [self log:[NSString stringWithFormat:[self L:@"Bundle ID 已跟随当前证书更新为 %@。" en:@"Bundle ID updated to current certificate's %@."], bid]];
+    }
+    [self.swBid setOn:[self fieldEdited:self.bidField] animated:YES];
+}
+
 // 刷新签名分区的文案与可选状态（已选列表在布局时按签名重建）
 - (void)refreshSignSection {
     if (!self.pluginLabel) return;
@@ -530,6 +572,7 @@ static BOOL gShareImportActive = NO;
     self.pluginExportButton.enabled = !self.busy && self.pluginEntries.count > 0;
     self.certPickButton.enabled = !self.busy;
     self.chipsSignature = nil; // 强制布局时重建已选列表
+    [self syncCertBundleId]; // 证书选择变了就同步 Bundle ID / 置灰状态
     [self.view setNeedsLayout];
 }
 
@@ -1238,6 +1281,7 @@ static UIButtonConfiguration *GlassButtonConfiguration(BOOL prominent) {
     self.minosLabel.text = [self L:@"最低系统版本" en:@"Minimum OS"];
     self.nameLabel.text = [self L:@"显示名称" en:@"Display Name"];
     self.verLabel.text = [self L:@"版本号" en:@"Version"];
+    self.certBidLabel.text = [self L:@"使用证书 Bundle ID" en:@"Use Certificate Bundle ID"];
     self.appearLabel.text = [self L:@"应用外观" en:@"Appearance"];
     [self.appearSeg setTitle:[self L:@"浅色" en:@"Light"] forSegmentAtIndex:0];
     [self.appearSeg setTitle:[self L:@"深色" en:@"Dark"] forSegmentAtIndex:1];
@@ -1294,7 +1338,7 @@ static UIButtonConfiguration *GlassButtonConfiguration(BOOL prominent) {
 
 - (NSArray<UISwitch *> *)allSwitches {
     return @[self.swSDK, self.swIpad, self.swShare, self.swAccess, self.swHz, self.swGame,
-             self.swWatch, self.swScheme, self.swMinos, self.swName, self.swVer, self.swBid, self.swAppear];
+             self.swWatch, self.swScheme, self.swMinos, self.swName, self.swVer, self.swBid, self.swCertBid, self.swAppear];
 }
 
 - (void)refreshModeUI {
@@ -1303,7 +1347,7 @@ static UIButtonConfiguration *GlassButtonConfiguration(BOOL prominent) {
     self.minosField.alpha = self.swMinos.on ? 1.0 : 0.4;
     self.nameField.alpha = self.swName.on ? 1.0 : 0.4;
     self.verField.alpha = self.swVer.on ? 1.0 : 0.4;
-    self.bidField.alpha = self.swBid.on ? 1.0 : 0.4;
+    self.bidField.alpha = (self.swBid.on || self.swCertBid.on) ? 1.0 : 0.4;
     self.appearSeg.enabled = self.swAppear.on && !self.busy;
     self.appearSeg.alpha = self.swAppear.on ? 1.0 : 0.4;
     for (UISwitch *s in [self allSwitches]) s.enabled = !self.busy;
@@ -1403,6 +1447,30 @@ static UIButtonConfiguration *GlassButtonConfiguration(BOOL prominent) {
 
 - (void)onSwitch:(UISwitch *)sender {
     if (self.busy) return;
+    if (sender == self.swCertBid) {
+        if (sender.on) {
+            NSString *bid = [self currentCertBundleId];
+            if (!bid) { // 通配/未选时本应置灰，兜底不留假开状态
+                [sender setOn:NO animated:YES];
+                [self refreshModeUI];
+                return;
+            }
+            self.bidField.text = bid;
+            [self.swBid setOn:[self fieldEdited:self.bidField] animated:YES];
+            NSArray *ids = [CertPickViewController selectedCertIds];
+            [self log:[NSString stringWithFormat:[self L:@"Bundle ID 已设为当前证书的 %@%@" en:@"Bundle ID set to current certificate's %@%@"],
+                        bid, ids.count > 1 ? [self L:@"（已选多张证书，以第一张为准；切换证书会自动同步）"
+                                                       en:@" (multiple certificates selected; following the first; switching certificates updates it)"] : @""]];
+        } else {
+            self.bidField.text = self.infoBID ?: @"";
+            [self.swBid setOn:NO animated:YES];
+        }
+        [self refreshModeUI];
+        return;
+    }
+    if (sender == self.swBid && !sender.on && self.swCertBid.on) {
+        [self.swCertBid setOn:NO animated:YES]; // 手动关掉改 ID，证书跟随一并关，不留假状态
+    }
     UITextField *f = nil;
     switch (sender.tag) {
         case 20: f = self.minosField; break;
@@ -1423,6 +1491,10 @@ static UIButtonConfiguration *GlassButtonConfiguration(BOOL prominent) {
     else if (sender == self.nameField) s = self.swName;
     else if (sender == self.verField) s = self.swVer;
     else if (sender == self.bidField) s = self.swBid;
+    if (sender == self.bidField && self.swCertBid.on &&
+        ![[self trimmed:sender] isEqualToString:[self currentCertBundleId] ?: @""]) {
+        [self.swCertBid setOn:NO animated:YES]; // 手改成别的值就不再跟随证书
+    }
     if (s) {
         BOOL on = [self fieldEdited:sender]; // 有内容且和原值不同才自动开；改回原值自动关
         if (s.on != on) [s setOn:on animated:YES];
@@ -1499,7 +1571,7 @@ static UIButtonConfiguration *GlassButtonConfiguration(BOOL prominent) {
 
     // 修改选项整组垫一张分组卡（和其他页的 InsetGrouped 卡片同款），行内容左右各内缩 16
     CGFloat modY0 = y;
-    self.modCard.frame = CGRectMake(x, modY0, contentW, 13 * 52);
+    self.modCard.frame = CGRectMake(x, modY0, contentW, 14 * 52);
     CGFloat hair = 1.0 / [UIScreen mainScreen].scale;
     for (NSUInteger i = 0; i < self.modSeparators.count; i++) {
         self.modSeparators[i].frame = CGRectMake(x + 16, modY0 + (i + 1) * 52 - hair, contentW - 32, hair);
@@ -1517,6 +1589,12 @@ static UIButtonConfiguration *GlassButtonConfiguration(BOOL prominent) {
         fields[i].frame = CGRectOffset(fields[i].frame, cx, 0);
         fSwitches[i].frame = CGRectOffset(fSwitches[i].frame, cx, 0);
         y += 52;
+        if (i == 1) { // Bundle ID 行下面：「使用证书 Bundle ID」选项行
+            [self layoutRowLabel:self.certBidLabel switch:self.swCertBid y:y width:cw];
+            self.certBidLabel.frame = CGRectOffset(self.certBidLabel.frame, cx, 0);
+            self.swCertBid.frame = CGRectOffset(self.swCertBid.frame, cx, 0);
+            y += 52;
+        }
     }
     // SDK 行：标签 + 版本输入框 + 开关
     self.sdkLabel.frame = CGRectMake(cx, y + 14, 100, 24);
@@ -1591,6 +1669,21 @@ static UIButtonConfiguration *GlassButtonConfiguration(BOOL prominent) {
 
 - (void)log:(NSString *)msg {
     [LogStore append:msg];
+}
+
+// 导入失败统一弹窗（4.9.44）：失败原因只写日志时看起来像分享/选择没反应，
+// 必须弹窗说清真实原因，日志照旧保留。msg 由调用方按当前语言拼好。
+- (void)showImportFailure:(NSString *)msg {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIAlertController *ac = [UIAlertController
+            alertControllerWithTitle:[self L:@"导入失败" en:@"Import Failed"]
+            message:msg preferredStyle:UIAlertControllerStyleAlert];
+        [ac addAction:[UIAlertAction actionWithTitle:[self L:@"好" en:@"OK"]
+            style:UIAlertActionStyleDefault handler:nil]];
+        UIViewController *host = self;
+        while (host.presentedViewController) host = host.presentedViewController;
+        [host presentViewController:ac animated:YES completion:nil];
+    });
 }
 
 - (UIButton *)makeLogButton:(SEL)action {
@@ -1815,10 +1908,18 @@ static UIButtonConfiguration *GlassButtonConfiguration(BOOL prominent) {
 
 - (void)onPick {
     [self.view endEditing:YES];
-    // 用经典的导入模式选择器：点中文件即复制并返回，各系统版本行为一致
+    // 4.9.45：旧 initWithDocumentTypes 按自定义/苹果 UTI 过滤，iOS 27 上
+    // Files 给 .ipa 的 UTI 与之对不上，文件全灰选不了。改现代 API：
+    // ipa 扩展名类型 + zip + public.data 兜底，宁可全可选，选错由
+    // loadIPA 校验弹窗明说。asCopy:YES 等价旧 Import 复制语义。
+    NSMutableArray<UTType *> *types = [NSMutableArray array];
+    UTType *ipaType = [UTType typeWithFilenameExtension:@"ipa"];
+    if (ipaType) [types addObject:ipaType];
+    UTType *zipType = [UTType typeWithIdentifier:@"public.zip-archive"];
+    if (zipType) [types addObject:zipType];
+    [types addObject:UTTypeData];
     UIDocumentPickerViewController *picker =
-        [[UIDocumentPickerViewController alloc] initWithDocumentTypes:@[@"com.du.ipatools.ipa", @"com.apple.itunes.ipa"]
-                                                                inMode:UIDocumentPickerModeImport];
+        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES];
     picker.delegate = self;
     picker.allowsMultipleSelection = NO;
     picker.modalPresentationStyle = UIModalPresentationFullScreen;
@@ -1842,7 +1943,10 @@ static UIButtonConfiguration *GlassButtonConfiguration(BOOL prominent) {
         NSData *data = urls.firstObject ? [NSData dataWithContentsOfURL:urls.firstObject] : nil;
         UIImage *img = data ? [UIImage imageWithData:data] : nil;
         if (img) [self setCustomIcon:img saveToLibrary:YES];
-        else [self log:[self L:@"选的文件不是可用图片。" en:@"The picked file is not a usable image."]];
+        else {
+            [self log:[self L:@"选的文件不是可用图片。" en:@"The picked file is not a usable image."]];
+            [self showImportFailure:[self L:@"选的文件不是可用图片，请重新选择图片文件。" en:@"The picked file is not a usable image. Please pick an image file."]];
+        }
         return;
     }
     if (urls.firstObject) [self loadIPAFromURL:urls.firstObject];
@@ -1886,6 +1990,7 @@ static UIButtonConfiguration *GlassButtonConfiguration(BOOL prominent) {
         if (scoped) [url stopAccessingSecurityScopedResource];
         if (!ok) {
             [self log:[NSString stringWithFormat:[self L:@"复制文件失败：%@" en:@"Failed to copy file: %@"], err.localizedDescription]];
+            [self showImportFailure:[NSString stringWithFormat:[self L:@"复制文件失败：%@\n请先把文件保存到「文件」App，再重新导入。" en:@"Failed to copy the file: %@\nSave it to the Files app first, then import again."], err.localizedDescription ?: [self L:@"未知错误" en:@"unknown error"]]];
             [self setBusy:NO];
             return;
         }
@@ -1897,6 +2002,7 @@ static UIButtonConfiguration *GlassButtonConfiguration(BOOL prominent) {
         else self.inputCopyPath = copyPath; // 留着原 IPA：没开修改项时直接签它
         if (zrc != 0) {
             [self log:[NSString stringWithFormat:[self L:@"解包失败（错误 %d），这可能不是一个 IPA 文件。" en:@"Extraction failed (error %d). This may not be an IPA file."], zrc]];
+            [self showImportFailure:[NSString stringWithFormat:[self L:@"解包失败（错误 %d）。文件可能下载不完整或已损坏，请重新下载后再导入；也可能这根本不是一个 IPA 文件。" en:@"Extraction failed (error %d). The file may be an incomplete download or damaged — please download it again and re-import. It may also not be an IPA file at all."], zrc]];
             [self setBusy:NO];
             return;
         }
@@ -1910,6 +2016,7 @@ static UIButtonConfiguration *GlassButtonConfiguration(BOOL prominent) {
         }
         if (!appName) {
             [self log:[self L:@"没找到 Payload/*.app，这不是一个标准 IPA。" en:@"No Payload/*.app found. Not a standard IPA."]];
+            [self showImportFailure:[self L:@"包里没找到 Payload/*.app，这不是一个标准 IPA，无法导入。文件可能下载不完整，请重新下载后再试。" en:@"No Payload/*.app inside the package. This is not a standard IPA and cannot be imported. The file may be an incomplete download — please download it again."]];
             [self setBusy:NO];
             return;
         }
@@ -1922,6 +2029,7 @@ static UIButtonConfiguration *GlassButtonConfiguration(BOOL prominent) {
         NSDictionary *info = [parsed isKindOfClass:[NSDictionary class]] ? parsed : nil;
         if (!info) {
             [self log:[self L:@"Info.plist 读不出来，无法处理。" en:@"Cannot parse Info.plist."]];
+            [self showImportFailure:[self L:@"Info.plist 读不出来，无法处理。文件可能下载不完整或已损坏，请重新下载后再导入。" en:@"Cannot parse Info.plist. The file may be an incomplete download or damaged — please download it again and re-import."]];
             [self setBusy:NO];
             return;
         }
@@ -1930,6 +2038,7 @@ static UIButtonConfiguration *GlassButtonConfiguration(BOOL prominent) {
         NSString *exe = info[@"CFBundleExecutable"];
         if (!exe) {
             [self log:[self L:@"Info.plist 里没有 CFBundleExecutable，找不到主程序。" en:@"No CFBundleExecutable in Info.plist; cannot find the main executable."]];
+            [self showImportFailure:[self L:@"Info.plist 里没有 CFBundleExecutable，找不到主程序，无法导入。文件可能下载不完整或已损坏，请重新下载后再试。" en:@"No CFBundleExecutable in Info.plist; cannot find the main executable. The file may be an incomplete download or damaged — please download it again."]];
             [self setBusy:NO];
             return;
         }
@@ -1974,10 +2083,12 @@ static UIButtonConfiguration *GlassButtonConfiguration(BOOL prominent) {
                 [self.swName setOn:NO animated:NO];
                 [self.swVer setOn:NO animated:NO];
                 [self.swBid setOn:NO animated:NO];
+                [self.swCertBid setOn:NO animated:NO]; // 换了原包，跟随证书选项重置（和其它字段开关一致）
                 [self refreshModeUI];
             });
         } else {
             [self log:[NSString stringWithFormat:[self L:@"主程序读不出 SDK 字段（错误 %d），可能不是有效的 Mach-O。" en:@"Cannot read SDK fields from the main executable (error %d). Possibly not a valid Mach-O."], rc]];
+            [self showImportFailure:[NSString stringWithFormat:[self L:@"主程序读不出 SDK 字段（错误 %d），可能不是有效的 Mach-O。文件可能下载不完整或已损坏，请重新下载后再导入。" en:@"Cannot read SDK fields from the main executable (error %d). It may not be a valid Mach-O, or the file may be an incomplete download — please download it again and re-import."], rc]];
             self.exePath = nil;
             dispatch_async(dispatch_get_main_queue(), ^{
                 self.minosField.text = @""; self.nameField.text = @"";
@@ -2062,6 +2173,7 @@ static UIButtonConfiguration *GlassButtonConfiguration(BOOL prominent) {
                     self.signAfterRun = NO;
                     self.saveAfterRun = NO;
                     [self log:[self L:@"重新解包失败，请重新选择一次 IPA 文件。" en:@"Re-extraction failed. Please pick the IPA file again."]];
+                    [self showImportFailure:[self L:@"重新解包失败，请重新选择一次 IPA 文件。" en:@"Re-extraction failed. Please pick the IPA file again."]];
                     return;
                 }
                 [self onRun];
@@ -2493,12 +2605,13 @@ static UIButtonConfiguration *GlassButtonConfiguration(BOOL prominent) {
 - (void)onPickCerts {
     CertPickViewController *c = [[CertPickViewController alloc] init];
     __weak typeof(self) ws = self;
-    c.onDoneBlock = ^{ [ws continuePendingSignIfNeeded]; };
+    c.onDoneBlock = ^{ [ws refreshSignSection]; [ws continuePendingSignIfNeeded]; }; // 选完证书同步 Bundle ID 跟随/置灰
     [self presentPickerSheet:c];
 }
 
 // 选证书浮层被下滑关掉时也要续上待签流程（点「完成」走的是 onDoneBlock）
 - (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
+    [self refreshSignSection]; // 下滑关掉选证书浮层也要同步 Bundle ID 跟随/置灰
     [self continuePendingSignIfNeeded];
 }
 
@@ -2513,10 +2626,10 @@ static UIButtonConfiguration *GlassButtonConfiguration(BOOL prominent) {
     NSMutableString *fp = [NSMutableString string];
     unsigned long long sz = self.inputCopyPath ? [[[NSFileManager defaultManager] attributesOfItemAtPath:self.inputCopyPath error:nil] fileSize] : 0;
     [fp appendFormat:@"src:%@|%@|%llu;", self.origBase ?: @"", self.infoBID ?: @"", sz];
-    [fp appendFormat:@"sw:%d%d%d%d%d%d%d%d%d%d%d%d%d;",
+    [fp appendFormat:@"sw:%d%d%d%d%d%d%d%d%d%d%d%d%d%d;",
         self.swSDK.on, self.swIpad.on, self.swShare.on, self.swAccess.on, self.swHz.on,
         self.swGame.on, self.swWatch.on, self.swScheme.on, self.swMinos.on, self.swName.on,
-        self.swVer.on, self.swBid.on, self.swAppear.on];
+        self.swVer.on, self.swBid.on, self.swCertBid.on, self.swAppear.on];
     [fp appendFormat:@"tx:%@|%@|%@|%@|%@|%ld;",
         self.versionField.text ?: @"", self.minosField.text ?: @"", self.nameField.text ?: @"",
         self.verField.text ?: @"", self.bidField.text ?: @"", (long)self.appearSeg.selectedSegmentIndex];

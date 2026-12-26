@@ -2,6 +2,7 @@
 #import "SourceStore.h"
 #import "SourceDetailViewController.h"
 #import "SourceAppViewController.h"
+#import "CertStore.h"
 
 static BOOL UseEn(void) { return [[NSUserDefaults standardUserDefaults] boolForKey:@"useEnglish"]; }
 static NSString *CL(NSString *zh, NSString *en) { return UseEn() ? en : zh; }
@@ -199,6 +200,7 @@ static UIImage *RoundedIcon(UIImage *img, NSString *name, CGFloat size) {
     NSMutableSet<NSString *> *_syncing;
     NSArray<NSDictionary *> *_results; // 搜索结果：group + sourceId/sourceName
     BOOL _searching;
+    NSInteger _searchGen;
 }
 
 - (void)viewDidLoad {
@@ -232,7 +234,10 @@ static UIImage *RoundedIcon(UIImage *img, NSString *name, CGFloat size) {
     // 图标用不带圈的 ellipsis：玻璃圆钮本身就是圈，再套一个圈就重复了
     _btnMore = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"ellipsis"]
                                                 style:UIBarButtonItemStylePlain target:nil action:nil];
-    _btnMore.menu = [UIMenu menuWithChildren:@[actExport, actImport]];
+    UIAction *actUDID = [UIAction actionWithTitle:CL(@"解锁 UDID", @"Unlock UDID")
+        image:[UIImage systemImageNamed:@"lock.open"] identifier:nil
+        handler:^(__kindof UIAction *a) { [wsMenu promptUnlockUDIDForSource:nil]; }];
+    _btnMore.menu = [UIMenu menuWithChildren:@[actExport, actImport, actUDID]];
     // 添加和更多都放导航栏，两个独立按钮：中间加固定间隔分成两组，
     // 再关掉共享背景（sharesBackground 是 iOS 26+ 属性，16.5 SDK 无头文件，用 KVC 守卫设置）。
     // 外屏竖排栏的堆叠 = 横排从左到右映射到从上到下（真机验证：数组首项在栏里靠下），
@@ -313,6 +318,10 @@ static UIImage *RoundedIcon(UIImage *img, NSString *name, CGFloat size) {
     [SourceStore syncSource:meta completion:^(BOOL ok, NSString *error) {
         [syncingSet removeObject:sid];
         [ws reloadSources];
+        if (ok && [[SourceStore sourceWithId:sid][@"needsUDID"] integerValue] == 1) {
+            [ws promptUnlockUDIDForSource:[SourceStore sourceWithId:sid]];
+            return;
+        }
         if (!ok && !quiet) {
             UIAlertController *ac = [UIAlertController alertControllerWithTitle:CL(@"同步失败", @"Sync failed")
                 message:[NSString stringWithFormat:@"%@\n%@", meta[@"name"], error ?: @""]
@@ -321,6 +330,35 @@ static UIImage *RoundedIcon(UIImage *img, NSString *name, CGFloat size) {
             [ws presentViewController:ac animated:YES completion:nil];
         }
     }];
+}
+
+
+// 查看/修改用于订阅源解锁的本机 UDID；source 非空时保存后立即重新同步该源
+- (void)promptUnlockUDIDForSource:(NSDictionary *)source {
+    NSString *cur = [CertStore thisDeviceUDID] ?: @"";
+    UIAlertController *ac = [UIAlertController
+        alertControllerWithTitle:CL(@"解锁 UDID", @"Unlock UDID")
+        message:source ? CL(@"这个源仍未解锁，当前 UDID 可能不对。确认输入已解锁的设备 UDID 后将重新同步。",
+                             @"Still locked; the current UDID may be wrong. Confirm the unlocked UDID to sync again.")
+                       : CL(@"订阅源解锁时使用的本机 UDID。留空保存可清除手动指定。",
+                             @"Device UDID used to unlock sources. Save empty to clear the manual value.")
+        preferredStyle:UIAlertControllerStyleAlert];
+    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.placeholder = @"00008160-XXXXXXXXXXXXXXXX";
+        tf.text = cur;
+        tf.autocapitalizationType = UITextAutocapitalizationTypeAllCharacters;
+        tf.autocorrectionType = UITextAutocorrectionTypeNo;
+    }];
+    __weak typeof(self) ws = self;
+    [ac addAction:[UIAlertAction actionWithTitle:CL(@"保存", @"Save") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        NSString *v = [ac.textFields.firstObject.text stringByTrimmingCharactersInSet:
+                       [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (v.length) [CertStore setThisDeviceUDID:v manual:YES];
+        else [CertStore clearThisDeviceUDID];
+        if (source && v.length) [ws syncSource:source quiet:NO];
+    }]];
+    [ac addAction:[UIAlertAction actionWithTitle:CL(@"取消", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:ac animated:YES completion:nil];
 }
 
 - (void)refreshAllSources {
@@ -464,34 +502,40 @@ static UIImage *RoundedIcon(UIImage *img, NSString *name, CGFloat size) {
 - (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
     NSString *q = [searchController.searchBar.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     _searching = searchController.isActive && q.length > 0;
+    NSInteger gen = ++_searchGen;
     if (!_searching) { _results = @[]; [_table reloadData]; _emptyLabel.hidden = _sources.count > 0; return; }
     NSString *ql = q.lowercaseString;
-    NSMutableArray *found = [NSMutableArray array];
-    for (NSDictionary *m in _sources) {
-        NSArray *entries = [SourceStore indexEntriesForSource:m[@"id"]];
-        if (!entries.count) continue;
-        NSMutableArray *matched = [NSMutableArray array];
-        for (NSDictionary *e in entries) {
-            NSString *nm = [e[@"n"] lowercaseString];
-            NSString *bd = [e[@"b"] lowercaseString];
-            if ([nm rangeOfString:ql].location != NSNotFound ||
-                [bd rangeOfString:ql].location != NSNotFound) {
-                [matched addObject:e];
+    NSArray *sources = _sources;
+    __weak typeof(self) ws = self;
+    // 全源搜索放后台（大源上万条不卡输入），代次守卫丢弃过期结果
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSMutableArray *found = [NSMutableArray array];
+        for (NSDictionary *m in sources) {
+            NSArray *entries = [SourceStore indexEntriesForSource:m[@"id"]];
+            if (!entries.count) continue;
+            NSMutableArray *matched = [NSMutableArray array];
+            for (NSDictionary *e in entries) {
+                NSString *key = e[@"k"] ?: [[NSString stringWithFormat:@"%@\n%@", e[@"n"] ?: @"", e[@"b"] ?: @""] lowercaseString];
+                if ([key rangeOfString:ql].location != NSNotFound) [matched addObject:e];
+            }
+            for (NSDictionary *g in [SourceStore groupedAppsForEntries:matched]) {
+                NSMutableDictionary *row = [g mutableCopy];
+                row[@"sourceId"] = m[@"id"];
+                row[@"sourceName"] = m[@"name"];
+                [found addObject:row];
             }
         }
-        for (NSDictionary *g in [SourceStore groupedAppsForEntries:matched]) {
-            NSMutableDictionary *row = [g mutableCopy];
-            row[@"sourceId"] = m[@"id"];
-            row[@"sourceName"] = m[@"name"];
-            [found addObject:row];
-        }
-    }
-    [found sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
-        return [b[@"latestTs"] compare:a[@"latestTs"]];
-    }];
-    _results = found;
-    _emptyLabel.hidden = YES;
-    [_table reloadData];
+        [found sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+            return [b[@"latestTs"] compare:a[@"latestTs"]];
+        }];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            SourcesViewController *ss = ws;
+            if (!ss || gen != ss->_searchGen) return;
+            ss->_results = found;
+            ss->_emptyLabel.hidden = YES;
+            [ss->_table reloadData];
+        });
+    });
 }
 
 #pragma mark 表格

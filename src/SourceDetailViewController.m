@@ -231,6 +231,7 @@ static NSString *FmtDate(NSString *iso) {
     NSMutableSet<NSString *> *_expandedKeys;
     BOOL _syncing;
     BOOL _announcementExpanded;
+    NSDictionary<NSString *, NSDictionary *> *_entryByKey;
 }
 
 - (instancetype)initWithSource:(NSDictionary *)meta {
@@ -274,6 +275,10 @@ static NSString *FmtDate(NSString *iso) {
     _emptyLabel.numberOfLines = 0;
     [self.view addSubview:_emptyLabel];
 
+    // 先把公告/骨架上屏（meta 里就有），分组在后台算完再刷新列表
+    _emptyLabel.text = CL(@"正在加载…", @"Loading…");
+    _emptyLabel.hidden = [self announcement] != nil;
+    [_table reloadData];
     [self reloadGroups];
     // 没同步过，或是旧版本同步的（meta 里还没有公告字段）→ 自动同步一次补上
     if (!_syncing && ([_meta[@"lastSync"] doubleValue] == 0 || !_meta[@"message"])) [self onSync];
@@ -297,12 +302,16 @@ static NSString *FmtDate(NSString *iso) {
     NSString *sid = _meta[@"id"];
     __weak typeof(self) ws = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSArray *entries = [SourceStore indexEntriesForSource:sid];
-        NSArray *groups = [SourceStore groupedAppsForEntries:entries];
+        NSArray *groups = [SourceStore groupedAppsForSource:sid];
+        NSMutableDictionary *byKey = [NSMutableDictionary dictionary];
+        for (NSDictionary *g in groups)
+            for (NSDictionary *e in g[@"versions"])
+                byKey[[NSString stringWithFormat:@"%@|%@|%@", sid, e[@"b"], e[@"v"]]] = e;
         dispatch_async(dispatch_get_main_queue(), ^{
             SourceDetailViewController *ss = ws;
             if (!ss) return;
             ss->_groups = groups;
+            ss->_entryByKey = byKey;
             [ss finishReloadGroups];
         });
     });
@@ -328,12 +337,9 @@ static NSString *FmtDate(NSString *iso) {
     } else {
         NSMutableArray *out = [NSMutableArray array];
         for (NSDictionary *g in _groups) {
-            NSString *nm = [g[@"name"] lowercaseString];
-            NSString *bd = [g[@"bid"] lowercaseString];
-            if ([nm rangeOfString:q].location != NSNotFound ||
-                [bd rangeOfString:q].location != NSNotFound) {
-                [out addObject:g];
-            }
+            // 预建小写搜索键，不再逐组 lowercase
+            NSString *key = g[@"q"] ?: [[NSString stringWithFormat:@"%@\n%@", g[@"name"] ?: @"", g[@"bid"] ?: @""] lowercaseString];
+            if ([key rangeOfString:q].location != NSNotFound) [out addObject:g];
         }
         _shownAll = out;
     }
@@ -359,6 +365,28 @@ static NSString *FmtDate(NSString *iso) {
         SourceDetailViewController *ss = ws;
         if (ss) ss->_syncing = NO;
         [ss reloadGroups];
+        if (ok && [[SourceStore sourceWithId:ss->_meta[@"id"]][@"needsUDID"] integerValue] == 1) {
+            UIAlertController *ac = [UIAlertController
+                alertControllerWithTitle:CL(@"解锁 UDID", @"Unlock UDID")
+                message:CL(@"这个源仍未解锁，当前 UDID 可能不对。确认输入已解锁的设备 UDID 后将重新同步。",
+                           @"Still locked; the current UDID may be wrong. Confirm the unlocked UDID to sync again.")
+                preferredStyle:UIAlertControllerStyleAlert];
+            [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+                tf.placeholder = @"00008160-XXXXXXXXXXXXXXXX";
+                tf.text = [CertStore thisDeviceUDID] ?: @"";
+                tf.autocapitalizationType = UITextAutocapitalizationTypeAllCharacters;
+                tf.autocorrectionType = UITextAutocorrectionTypeNo;
+            }];
+            [ac addAction:[UIAlertAction actionWithTitle:CL(@"保存并同步", @"Save & Sync")
+                style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                NSString *v = [ac.textFields.firstObject.text stringByTrimmingCharactersInSet:
+                               [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                if (v.length) { [CertStore setThisDeviceUDID:v manual:YES]; [ws onSync]; }
+            }]];
+            [ac addAction:[UIAlertAction actionWithTitle:CL(@"取消", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+            [ws presentViewController:ac animated:YES completion:nil];
+            return;
+        }
         if (!ok) {
             UIAlertController *ac = [UIAlertController alertControllerWithTitle:CL(@"同步失败", @"Sync failed")
                 message:error ?: @"" preferredStyle:UIAlertControllerStyleAlert];
@@ -379,10 +407,7 @@ static NSString *FmtDate(NSString *iso) {
 }
 
 - (NSDictionary *)entryForKey:(NSString *)key {
-    for (NSDictionary *g in _groups)
-        for (NSDictionary *e in g[@"versions"])
-            if ([[self keyForEntry:e] isEqualToString:key]) return e;
-    return nil;
+    return _entryByKey[key];
 }
 
 - (void)refreshRowForKey:(NSString *)key {

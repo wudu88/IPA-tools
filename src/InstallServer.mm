@@ -3,7 +3,6 @@
 #import "SignedStore.h"
 #import "LogStore.h"
 #import "ShareDomainConfig.h"
-#import "ShareConfig.h"
 #import <openssl/evp.h>
 #import <openssl/x509.h>
 #import <openssl/x509v3.h>
@@ -63,7 +62,7 @@ static BOOL AddExtension(X509 *x, X509V3_CTX *ctx, int nid, const char *value) {
 - (SSL_CTX *)ctxForServerName:(const char *)name;
 @end
 
-// 按 SNI 选证书：*.example.com（自备通配符证书）（本机域名直装）用内置公网证书，其余（按 IP 访问的分发）保留本地 CA 证书
+// 按 SNI 选证书：生效分发域名的子域名用公网证书，其余（按 IP 访问的分发）保留本地 CA 证书
 static int SniSelectCert(SSL *ssl, int *ad, void *arg) {
     InstallServer *srv = (__bridge InstallServer *)arg;
     const char *name = SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name);
@@ -323,9 +322,10 @@ static int SniSelectCert(SSL *ssl, int *ad, void *arg) {
     return [NSString stringWithFormat:@"https://%@:%d/t/%@", _lanIP ?: @"127.0.0.1", kHTTPSPort, _token ?: @""];
 }
 - (NSString *)localManifestURLForPackage:(NSString *)pid {
-    // 公网证书模式走域名（i.example.com 解析到 127.0.0.1，证书对得上、系统原生信任）；
+    // 公网证书模式走本机子域名（解析到 127.0.0.1，证书对得上、系统原生信任）；
     // 回退模式仍走 127.0.0.1 + 本地 CA 信任
-    NSString *host = (_publicCertActive && kShareLocalHost.length) ? kShareLocalHost : @"127.0.0.1";
+    NSString *lh=[ShareDomainConfig shared].localHost;
+    NSString *host = (_publicCertActive && lh.length) ? lh : @"127.0.0.1";
     return [NSString stringWithFormat:@"https://%@:%d/t/%@/manifest/%@.plist", host, kHTTPSPort, _token ?: @"", pid];
 }
 

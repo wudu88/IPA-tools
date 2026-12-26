@@ -255,9 +255,14 @@ static UIView *MakeCertPill(UILabel * __strong *outLabel) {
     NSMutableArray *rows = [NSMutableArray array];
     NSString *note = _cert[@"note"];
     [rows addObject:@{@"k": CL(@"备注", @"Note"), @"v": [note length] ? note : CL(@"（点此填写）", @"(tap to add)"), @"act": @"note"}];
+    NSString *appId = _cert[@"profAppId"] ?: @"";
+    NSString *bundleId = appId;
+    NSRange dot = [appId rangeOfString:@"."];
+    if (dot.location != NSNotFound) bundleId = [appId substringFromIndex:dot.location + 1];
     NSMutableArray *profRows = [NSMutableArray arrayWithArray:@[
         @{@"k": CL(@"描述文件", @"Profile"), @"v": _cert[@"profName"] ?: @""},
-        @{@"k": @"App ID", @"v": _cert[@"profAppId"] ?: @""},
+        @{@"k": @"App ID", @"v": appId},
+        @{@"k": @"Bundle ID", @"v": bundleId, @"copy": bundleId},
         @{@"k": CL(@"描述到期", @"Profile Expires"), @"v": FmtDate([_cert[@"profExpire"] doubleValue])},
         @{@"k": CL(@"包含设备", @"Devices"), @"v": [_cert[@"profAllDevices"] boolValue] ? CL(@"全部设备", @"All devices") : [NSString stringWithFormat:@"%@", _cert[@"profDevices"]]},
     ]];
@@ -358,6 +363,21 @@ static UIView *MakeCertPill(UILabel * __strong *outLabel) {
     cell.accessoryType = row[@"act"] ? UITableViewCellAccessoryDisclosureIndicator : UITableViewCellAccessoryNone;
     cell.selectionStyle = row[@"act"] ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
     return cell;
+}
+
+- (UIContextMenuConfiguration *)tableView:(UITableView *)tableView contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath point:(CGPoint)point {
+    NSDictionary *row = _sections[indexPath.section][indexPath.row];
+    NSString *copy = row[@"copy"];
+    if (!copy.length) return nil;
+    return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggested) {
+        UIAction *act = [UIAction actionWithTitle:CL(@"复制 Bundle ID", @"Copy Bundle ID")
+                                            image:[UIImage systemImageNamed:@"doc.on.doc"]
+                                       identifier:nil
+                                          handler:^(__kindof UIAction *a) {
+            [UIPasteboard generalPasteboard].string = copy;
+        }];
+        return [UIMenu menuWithTitle:@"" children:@[act]];
+    }];
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -722,9 +742,18 @@ static UIView *MakeCertPill(UILabel * __strong *outLabel) {
 }
 
 - (void)presentPickerMultiple:(BOOL)multiple {
+    // 4.9.45：旧 UTI 过滤在 iOS 27 上可能让证书文件全灰；改现代 API，
+    // 扩展名类型 + zip + public.data 兜底，选错由 classifyFile 弹窗明说。
+    NSMutableArray<UTType *> *types = [NSMutableArray array];
+    for (NSString *ext in @[@"p12", @"pfx", @"mobileprovision"]) {
+        UTType *ty = [UTType typeWithFilenameExtension:ext];
+        if (ty) [types addObject:ty];
+    }
+    UTType *zipType = [UTType typeWithIdentifier:@"public.zip-archive"];
+    if (zipType) [types addObject:zipType];
+    [types addObject:UTTypeData];
     UIDocumentPickerViewController *picker =
-        [[UIDocumentPickerViewController alloc] initWithDocumentTypes:@[@"com.du.ipatools.p12", @"com.rsa.pkcs-12", @"com.du.ipatools.mobileprovision", @"public.zip-archive"]
-                                                                inMode:UIDocumentPickerModeImport];
+        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES];
     picker.delegate = self;
     picker.allowsMultipleSelection = multiple;
     picker.modalPresentationStyle = UIModalPresentationFullScreen;

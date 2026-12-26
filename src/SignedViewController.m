@@ -3,6 +3,7 @@
 #import "CertStore.h"
 #import "ViewController.h"
 #import "InstallFlow.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 static BOOL UseEn(void) { return [[NSUserDefaults standardUserDefaults] boolForKey:@"useEnglish"]; }
 static NSString *CL(NSString *zh, NSString *en) { return UseEn() ? en : zh; }
@@ -480,9 +481,16 @@ static UIView *MakePill(void) {
 #pragma mark 批量导入 IPA（只存进本页列表，点列表项再继续操作）
 
 - (void)onAdd {
+    // 4.9.45：同修改页，旧 UTI 过滤在 iOS 27 上让 .ipa 全灰；改现代 API
+    // + public.data 兜底，选错由导入汇总的失败计数明说。
+    NSMutableArray<UTType *> *types = [NSMutableArray array];
+    UTType *ipaType = [UTType typeWithFilenameExtension:@"ipa"];
+    if (ipaType) [types addObject:ipaType];
+    UTType *zipType = [UTType typeWithIdentifier:@"public.zip-archive"];
+    if (zipType) [types addObject:zipType];
+    [types addObject:UTTypeData];
     UIDocumentPickerViewController *picker =
-        [[UIDocumentPickerViewController alloc] initWithDocumentTypes:@[@"com.du.ipatools.ipa", @"com.apple.itunes.ipa"]
-                                                               inMode:UIDocumentPickerModeImport];
+        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES];
     picker.delegate = self;
     picker.allowsMultipleSelection = YES;
     [self presentViewController:picker animated:YES completion:nil];
