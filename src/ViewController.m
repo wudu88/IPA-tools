@@ -17,6 +17,11 @@ static UIButtonConfiguration *GlassButtonConfiguration(BOOL prominent);
 @interface ViewController () <UIDocumentPickerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate, UITableViewDataSource, UITableViewDelegate, UITableViewDragDelegate, UITableViewDropDelegate, UIAdaptivePresentationControllerDelegate>
 @property (nonatomic, strong) UIScrollView *pageScroll;
 @property (nonatomic, strong) UILabel *versionLabel;
+@property (nonatomic, strong) UIView *githubCard;
+@property (nonatomic, strong) UILabel *githubTitleLabel;
+@property (nonatomic, strong) UILabel *githubDetailLabel;
+@property (nonatomic, strong) UIImageView *githubChevronView;
+@property (nonatomic, strong) UIButton *githubButton;
 @property (nonatomic, strong) UIView *ipaCard;
 @property (nonatomic, strong) UIImageView *ipaCardIcon;
 @property (nonatomic, strong) UILabel *ipaCardTitle;
@@ -232,6 +237,35 @@ static BOOL gShareImportActive = NO;
     self.versionLabel.textColor = [UIColor secondaryLabelColor];
     self.versionLabel.textAlignment = NSTextAlignmentRight;
     [self.pageScroll addSubview:self.versionLabel];
+
+    // 关于区 GitHub 入口：沿用本页 InsetGrouped 分组卡与 52pt 行高，
+    // 左侧标题、右侧仓库地址和系统 chevron，点击交给系统浏览器打开。
+    self.githubCard = [[UIView alloc] initWithFrame:CGRectZero];
+    self.githubCard.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    self.githubCard.layer.cornerRadius = 22;
+    [self.pageScroll addSubview:self.githubCard];
+    self.githubTitleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    self.githubTitleLabel.text = @"GitHub";
+    self.githubTitleLabel.font = [UIFont systemFontOfSize:16];
+    [self.githubCard addSubview:self.githubTitleLabel];
+    self.githubDetailLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    self.githubDetailLabel.text = @"github.com/wudu88/IPA-tools";
+    self.githubDetailLabel.font = [UIFont systemFontOfSize:14];
+    self.githubDetailLabel.textColor = [UIColor secondaryLabelColor];
+    self.githubDetailLabel.textAlignment = NSTextAlignmentRight;
+    self.githubDetailLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    [self.githubCard addSubview:self.githubDetailLabel];
+    self.githubChevronView = [[UIImageView alloc] initWithImage:
+        [UIImage systemImageNamed:@"chevron.right"
+                withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:13
+                                                                                  weight:UIImageSymbolWeightSemibold]]];
+    self.githubChevronView.tintColor = [UIColor tertiaryLabelColor];
+    self.githubChevronView.contentMode = UIViewContentModeCenter;
+    [self.githubCard addSubview:self.githubChevronView];
+    self.githubButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    self.githubButton.accessibilityLabel = [self L:@"在浏览器打开 GitHub 仓库" en:@"Open the GitHub repository in browser"];
+    [self.githubButton addTarget:self action:@selector(onOpenGitHub) forControlEvents:UIControlEventTouchUpInside];
+    [self.githubCard addSubview:self.githubButton];
 
     self.langLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     self.langLabel.text = @"";
@@ -1283,6 +1317,7 @@ static UIButtonConfiguration *GlassButtonConfiguration(BOOL prominent) {
     self.verLabel.text = [self L:@"版本号" en:@"Version"];
     self.certBidLabel.text = [self L:@"使用证书 Bundle ID" en:@"Use Certificate Bundle ID"];
     self.appearLabel.text = [self L:@"应用外观" en:@"Appearance"];
+    self.githubButton.accessibilityLabel = [self L:@"在浏览器打开 GitHub 仓库" en:@"Open the GitHub repository in browser"];
     [self.appearSeg setTitle:[self L:@"浅色" en:@"Light"] forSegmentAtIndex:0];
     [self.appearSeg setTitle:[self L:@"深色" en:@"Dark"] forSegmentAtIndex:1];
     [self applyPlaceholders];
@@ -1509,6 +1544,11 @@ static UIButtonConfiguration *GlassButtonConfiguration(BOOL prominent) {
     [self log:[self L:@"已切换到中文。" en:@"Switched to English."]];
 }
 
+- (void)onOpenGitHub {
+    NSURL *url = [NSURL URLWithString:@"https://github.com/wudu88/IPA-tools"];
+    [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
+}
+
 - (void)layoutRowLabel:(UILabel *)label switch:(UISwitch *)sw y:(CGFloat)y width:(CGFloat)cw {
     label.frame = CGRectMake(0, y + 14, cw - 63, 24);
     [self placeSwitch:sw rightEdge:cw y:y rowH:52];
@@ -1652,7 +1692,13 @@ static UIButtonConfiguration *GlassButtonConfiguration(BOOL prominent) {
     // 内容底部留出悬浮按钮的高度，让日志滚到底时不被按钮挡住
     y += 240 + 8;
     self.versionLabel.frame = CGRectMake(x, y, contentW, 18);
-    y += 18 + (self.infoDict ? 52 + 12 + sa.bottom : 16); // 悬浮按钮在时才留它的高度，没选 IPA 不占位
+    y += 18 + 8;
+    self.githubCard.frame = CGRectMake(x, y, contentW, 52);
+    self.githubTitleLabel.frame = CGRectMake(16, 14, 72, 24);
+    self.githubDetailLabel.frame = CGRectMake(96, 15, MAX(0, contentW - 96 - 36), 22);
+    self.githubChevronView.frame = CGRectMake(contentW - 32, 16, 20, 20);
+    self.githubButton.frame = self.githubCard.bounds;
+    y += 52 + (self.infoDict ? 52 + 12 + sa.bottom : 16); // 悬浮按钮在时才留它的高度，没选 IPA 不占位
     self.pageScroll.contentSize = CGSizeMake(w, y);
     // 悬浮在屏幕底部的两个操作按钮：左「保存设置」右「开始签名」，独立悬浮、不随内容滚动，
     // 内容从按钮间隙和两侧滚过去，一眼能看出页面下面还有东西。
